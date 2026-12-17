@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { codeQueue } from '@/lib/queue';
+import { getCodeQueue } from '@/lib/queue';
 
 export async function GET(req: Request) {
     const { searchParams } = new URL(req.url);
@@ -8,7 +8,7 @@ export async function GET(req: Request) {
     if (!jobId) return NextResponse.json({ error: "Missing Job ID" }, { status: 400 });
 
     try {
-        const job = await codeQueue.getJob(jobId);
+        const job = await getCodeQueue().getJob(jobId);
 
         if (!job) {
             return NextResponse.json({ status: "not_found" }, { status: 404 });

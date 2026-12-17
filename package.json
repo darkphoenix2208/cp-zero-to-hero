@@ -6,7 +6,10 @@
     "dev": "next dev",
     "build": "npx prisma generate && next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node --test tests/*.test.mjs",
+    "worker:build": "tsc workers/judge.ts --outDir .judge-dist --module commonjs --target es2022 --esModuleInterop --skipLibCheck",
+    "worker": "npm run worker:build && node .judge-dist/workers/judge.js"
   },
   "dependencies": {
     "@auth/prisma-adapter": "^2.11.1",
@@ -32,6 +35,7 @@
     "dotenv": "^17.2.3",
     "driver.js": "^1.4.0",
     "framer-motion": "^12.23.26",
+    "geist": "^1.10.0",
     "groq-sdk": "^0.37.0",
     "ioredis": "^5.9.1",
     "lucide-react": "^0.562.0",

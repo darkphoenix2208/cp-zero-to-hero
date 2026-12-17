@@ -18,7 +18,12 @@ export async function getProblemSamples(problemIdOrUrl: string): Promise<TestCas
             }
         }
 
-        const res = await fetch(url, {
+        const target = new URL(url);
+        if (!["codeforces.com", "www.codeforces.com"].includes(target.host) ||
+            !["http:", "https:"].includes(target.protocol) || target.username || target.password) return [];
+        const res = await fetch("https://codeforces.com" + target.pathname, {
+            redirect: "error",
+            signal: AbortSignal.timeout(8000),
             headers: {
                 // CF blocks requests without user-agent sometimes
                 "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"

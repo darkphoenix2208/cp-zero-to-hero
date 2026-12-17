@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { groq } from '@/lib/groq';
-import { executeCode, PistonResult } from '@/lib/piston';
+import { executeCode, failure, validCases } from '@/lib/piston';
 import { getProblemSamples } from '@/lib/cf_scraper';
 import { supabase } from '@/lib/supabase';
 
@@ -115,14 +115,14 @@ export async function POST(req: NextRequest) {
                 const json = JSON.parse(cleanText);
                 cases = Array.isArray(json) ? json : (json.cases || json.test_cases || []);
             } catch (e) {
-                console.warn("LLM Gen failed, using dummy fallback", e);
+                console.warn("Test generation failed", e);
             }
         }
 
-        if (cases.length === 0) {
-            // Ultimate Fallback
-            cases = [{ input: "1\n10", output: "10" }];
-            source = "FALLBACK";
+        if (!validCases(cases)) {
+            return NextResponse.json({
+                verdict: "JUDGE_ERROR", reason: "No valid test cases available", passed: 0, total: 0
+            });
         }
 
         // Step 2: Execute Code (Piston)
@@ -144,28 +144,15 @@ export async function POST(req: NextRequest) {
                 break;
             }
 
-            // Check Compilation/Runtime Error
-            if (res.run.code !== 0) {
-                // Determine if it's Runtime or Compilation
-                // Piston puts compilation errors in `res.compile.output` mostly.
-                // Runtime errors (like segfault) are in `res.run.signal` or `res.run.stderr`.
-
-                if (res.run.signal || res.run.stderr.includes('core dumped') || res.run.stderr.includes('Exception')) {
-                    verdict = "RUNTIME_ERROR";
-                    firstFailReason = `Runtime Error (${res.run.signal || 'Signal'}): ${res.run.stderr}`;
-                } else if (res.compile && res.compile.code !== 0) {
-                    verdict = "COMPILATION_ERROR";
-                    firstFailReason = res.compile.output;
-                } else {
-                    // Fallback check
-                    verdict = "RUNTIME_ERROR";
-                    firstFailReason = res.run.stderr || "Unknown Runtime Error";
-                }
+            const error = failure(res);
+            if (error) {
+                verdict = error.verdict;
+                firstFailReason = error.reason;
                 break;
             }
 
             // Check Output
-            const actual = res.run.stdout.trim();
+            const actual = res.run!.stdout.trim();
             if (actual !== expected) {
                 verdict = "WRONG_ANSWER";
                 firstFailReason = `Test Case ${i + 1} Failed. Input: ${inputs[i].replace(/\n/g, ' ')}. Expected: ${expected}. Got: ${actual}`;
@@ -174,7 +161,6 @@ export async function POST(req: NextRequest) {
             passed++;
         }
 
-        // Step 4: RAG Integration (If Accepted)
         // Step 4: RAG Integration (If Accepted)
         let followUpQuestion = null;
         if (verdict === "ACCEPTED") {
@@ -197,6 +183,7 @@ export async function POST(req: NextRequest) {
         }
         return NextResponse.json({
             verdict,
+            source,
             passed,
             total: cases.length,
             reason: firstFailReason,

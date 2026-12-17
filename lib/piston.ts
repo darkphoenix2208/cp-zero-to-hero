@@ -1,81 +1,57 @@
-
-const PISTON_API = "https://emkc.org/api/v2/piston";
-
 export type PistonResult = {
-    run: {
-        stdout: string;
-        stderr: string;
-        output: string;
-        code: number;
-        signal: string | null;
-    };
-    compile?: {
-        output: string;
-        code: number;
-    };
+    run?: { stdout: string; stderr: string; output: string; code: number | null; signal: string | null };
+    compile?: { output: string; code: number | null };
     language: string;
     version: string;
 };
 
-export async function executeCode(language: string, source: string, inputs: string[]): Promise<PistonResult[]> {
-    // Piston doesn't support batch inputs in one request well (it expects one stdin).
-    // So we will run them in parallel for efficiency.
+export function validCases(value: unknown): value is { input: string; output: string }[] {
+    return Array.isArray(value) && value.length > 0 && value.every(item =>
+        typeof item?.input === "string" && typeof item?.output === "string");
+}
 
-    // Map nice language names to Piston ids
-    const langMap: Record<string, string> = {
-        'cpp': 'c++',
-        'c++': 'c++',
-        'python': 'python',
-        'js': 'javascript',
-        'javascript': 'javascript',
-        'java': 'java'
-    };
-
-    const langId = langMap[language.toLowerCase()] || language;
-
-    // For C++, we must ensure it's compiled. Piston handles this if we pass "run_memory" or similar, 
-    // but the standard endpoint "execute" does it automatically.
-
-    // Piston public API has rate limits, so parallel execution often fails with "Too Many Requests" (429).
-    // Switching to Sequential execution.
-    const results: PistonResult[] = [];
-
-    for (const input of inputs) {
-        try {
-            // Add small delay between requests to be polite
-            if (results.length > 0) await new Promise(r => setTimeout(r, 500));
-
-            const res = await fetch(`${PISTON_API}/execute`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    language: langId,
-                    version: "*", // Latest
-                    files: [{ content: source }],
-                    stdin: input,
-                    args: [],
-                    compile_timeout: 10000,
-                    run_timeout: 3000,
-                })
-            });
-
-            if (!res.ok) {
-                const text = await res.text();
-                console.error("Piston failed", text);
-                throw new Error(`Execution Error (${res.status}): ${text}`);
-            }
-
-            const json = await res.json();
-            results.push(json);
-        } catch (e: any) {
-            console.error("Piston Error Case:", e.message);
-            results.push({
-                run: { stdout: "", stderr: `Exec Error: ${e.message}`, output: "", code: 1, signal: null },
-                language: langId,
-                version: "*"
-            } as PistonResult);
-        }
+export function failure(result: PistonResult) {
+    if (result.compile && result.compile.code !== 0) {
+        return { verdict: "COMPILATION_ERROR", reason: result.compile.output || "Compilation failed" };
     }
+    if (!result.run || typeof result.run.stdout !== "string") {
+        return { verdict: "JUDGE_ERROR", reason: "Execution service returned no result" };
+    }
+    if (result.run.signal || result.run.code !== 0) {
+        return { verdict: "RUNTIME_ERROR", reason: result.run.stderr || result.run.signal || "Program failed" };
+    }
+    return null;
+}
 
+export async function executeCode(language: string, source: string, inputs: string[]): Promise<PistonResult[]> {
+    const api = process.env.PISTON_API_URL || "https://emkc.org/api/v2/piston";
+    const aliases: Record<string, string> = { cpp: "c++", js: "javascript" };
+    const id = language.toLowerCase();
+    const results: PistonResult[] = [];
+    for (const input of inputs) {
+        if (results.length) await new Promise(resolve => setTimeout(resolve, 500));
+        const res = await fetch(api.replace(/\/+$/, "") + "/execute", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                language: aliases[id] ?? id, version: "*", files: [{ content: source }],
+                stdin: input, args: [], compile_timeout: 10000, run_timeout: 3000,
+            }),
+            signal: AbortSignal.timeout(20000),
+        });
+        if (!res.ok) throw new Error(`Execution service unavailable (HTTP ${res.status})`);
+        const result: PistonResult = await res.json();
+        if (!result || (!result.compile && !result.run)) throw new Error("Invalid execution service response");
+        results.push(result);
+    }
     return results;
+}
+
+export async function runQueuedProgram(language: string, code: string, input: string) {
+    // Queued jobs must use an explicitly configured sandbox.
+    if (!process.env.PISTON_API_URL) throw new Error("Worker requires PISTON_API_URL");
+    const [result] = await executeCode(language, code, [input]);
+    const error = failure(result);
+    if (error) throw new Error(error.reason);
+    return result.run!.stdout;
 }

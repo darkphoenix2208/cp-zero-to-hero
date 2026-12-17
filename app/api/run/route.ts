@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { codeQueue } from '@/lib/queue';
+import { getCodeQueue } from '@/lib/queue';
 import { auth } from '@/auth';
 
 export async function POST(req: Request) {
@@ -14,7 +14,7 @@ export async function POST(req: Request) {
         const userId = session?.user?.id || 'guest';
 
         // Add Job to Queue with userId for socket emission
-        const job = await codeQueue.add('run-job', {
+        const job = await getCodeQueue().add('run-job', {
             code,
             language,
             input,

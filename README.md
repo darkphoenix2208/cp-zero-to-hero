@@ -135,3 +135,19 @@ MIT. Build something great.
 ## Contest schedule checks
 
 Run `node --test tests/contests.test.mjs` with Node 24. Tests use a fixed UTC clock and local provider fixtures. Estimated weekly slots are labeled (Est.) and may differ from published schedules.
+
+## Execution worker
+
+Use Node 24 and run `npm ci`, `npm test` and `npm run build`. The tests use
+local fixtures. The app and worker share `REDIS_URL` and use the
+`code-execution` queue. Set `SOCKET_URL` for the worker and
+`NEXT_PUBLIC_SOCKET_URL` for the browser to the same Socket.IO service.
+
+To process queued submissions, set `PISTON_API_URL` to the base URL of an
+isolated Piston service you trust with submitted source and input. The worker
+appends `/execute`. Run `npm run worker` separately from the web server.
+Without this setting, queued jobs fail with a configuration message. The
+existing Dojo judge also honors this setting and otherwise uses the public
+Piston endpoint. Generated examples are provisional and the response names
+the sample source. If neither source returns usable cases, the judge reports
+a service error.

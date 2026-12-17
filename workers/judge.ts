@@ -1,11 +1,11 @@
+import { runQueuedProgram } from '../lib/piston';
 import { Worker } from 'bullmq';
 import IORedis from 'ioredis';
 import { io as ioClient } from 'socket.io-client';
 import * as dotenv from 'dotenv';
-import path from 'path';
 
 // Load env vars
-dotenv.config({ path: path.resolve(__dirname, '../.env') });
+dotenv.config();
 
 const REDIS_URL = process.env.REDIS_URL || 'redis://127.0.0.1:6379';
 const SOCKET_URL = process.env.SOCKET_URL || 'http://localhost:3001';
@@ -32,14 +32,8 @@ socket.on('disconnect', () => {
 const worker = new Worker(QUEUE_NAME, async (job) => {
     console.log(`Processing Job ${job.id}...`);
 
-    // Simulate Processing Time (Compiler)
-    await new Promise(resolve => setTimeout(resolve, 2000));
-
-    // Mock Execution Logic
-    const { code, input, userId } = job.data;
-
-    // In a real app, you'd spawn a Docker container here
-    const output = `Executed successfully.\nInput: ${input || "None"}\nResult: Hello World from Async Worker!`;
+    const { code, language, input, userId } = job.data;
+    const output = await runQueuedProgram(language || 'cpp', code, input ?? '');
 
     console.log(`Job ${job.id} Completed.`);
 
