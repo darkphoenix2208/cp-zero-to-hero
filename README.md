@@ -131,3 +131,7 @@ Visit `http://localhost:3000` and start your journey!
 ## 🛡️ License
 
 MIT. Build something great.
+
+## Contest schedule checks
+
+Run `node --test tests/contests.test.mjs` with Node 24. Tests use a fixed UTC clock and local provider fixtures. Estimated weekly slots are labeled (Est.) and may differ from published schedules.

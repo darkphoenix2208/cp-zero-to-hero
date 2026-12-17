@@ -10,7 +10,11 @@ export interface Contest {
     status: string;
 }
 
-const SITES = ['Codeforces', 'LeetCode', 'AtCoder', 'CodeChef'];
+const day = 86_400_000;
+
+function startsWithinDay(start: number, now = Date.now()) {
+    return start > now && start - now <= day ? "Yes" : "No";
+}
 
 
 // Helper: Get date 30 days ago
@@ -18,7 +22,7 @@ const getHistoryLimit = () => new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
 
 async function fetchCodeforces(): Promise<Contest[]> {
     try {
-        const cfRes = await fetch('https://codeforces.com/api/contest.list?gym=false', { next: { revalidate: 3600 } });
+        const cfRes = await fetch('https://codeforces.com/api/contest.list?gym=false', { signal: AbortSignal.timeout(5000), next: { revalidate: 3600 } });
         const cfData = await cfRes.json();
 
         if (cfData.status === 'OK') {
@@ -32,7 +36,7 @@ async function fetchCodeforces(): Promise<Contest[]> {
                     end_time: new Date((c.startTimeSeconds + c.durationSeconds) * 1000).toISOString(),
                     duration: c.durationSeconds.toString(),
                     site: "Codeforces",
-                    in_24_hours: c.relativeTimeSeconds > -86400 ? "Yes" : "No",
+                    in_24_hours: startsWithinDay(c.startTimeSeconds * 1000),
                     status: c.phase // BEFORE or FINISHED
                 }));
         }
@@ -61,7 +65,7 @@ async function fetchLeetCode(): Promise<Contest[]> {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'User-Agent': 'Mozilla/5.0' },
             body: JSON.stringify({ query }),
-            next: { revalidate: 3600 }
+            signal: AbortSignal.timeout(5000), next: { revalidate: 3600 }
         });
 
         const data = await res.json();
@@ -73,8 +77,8 @@ async function fetchLeetCode(): Promise<Contest[]> {
                 end_time: new Date((c.startTime + c.duration) * 1000).toISOString(),
                 duration: c.duration.toString(),
                 site: "LeetCode",
-                in_24_hours: (c.startTime * 1000 - Date.now()) < 86400000 ? "Yes" : "No",
-                status: "BEFORE"
+                in_24_hours: startsWithinDay(c.startTime * 1000),
+                status: c.startTime * 1000 > Date.now() ? "BEFORE" : (c.startTime + c.duration) * 1000 > Date.now() ? "CODING" : "FINISHED"
             }));
             staticLC.push(...realUpcoming);
         }
@@ -82,134 +86,42 @@ async function fetchLeetCode(): Promise<Contest[]> {
         console.warn("LC Direct Fetch Failed", e);
     }
 
-    // 2. Generate BACKFILL (Past 4 Weeks) + Future Fallback (if API failed)
-    const now = new Date();
-
-    // Find PREVIOUS Sunday (for history)
-    const prevSunday = new Date(now);
-    prevSunday.setDate(now.getDate() - (now.getDay() + 7) % 7);
-    prevSunday.setUTCHours(2, 30, 0, 0);
-
-    // Generate Past 4 Weeks
-    for (let i = 0; i < 4; i++) {
-        const d = new Date(prevSunday);
-        d.setDate(d.getDate() - (i * 7));
-        staticLC.push({
-            name: `Weekly Contest (Past)`,
-            url: "https://leetcode.com/contest/",
-            start_time: d.toISOString(),
-            end_time: new Date(d.getTime() + 5400 * 1000).toISOString(),
-            duration: "5400",
-            site: "LeetCode",
-            in_24_hours: "No",
-            status: "FINISHED"
-        });
-    }
-
-    // Generate Future 4 Weeks (Fallback if API empty)
-    if (staticLC.filter(c => new Date(c.start_time) > now).length === 0) {
-        const nextSunday = new Date(now);
-        nextSunday.setDate(now.getDate() + (7 - now.getDay()) % 7);
-        nextSunday.setUTCHours(2, 30, 0, 0);
-        if (nextSunday.getTime() < now.getTime()) nextSunday.setDate(nextSunday.getDate() + 7);
-
-        for (let i = 0; i < 4; i++) {
-            const d = new Date(nextSunday);
-            d.setDate(d.getDate() + (i * 7));
-            staticLC.push({
-                name: `Weekly Contest (Est.)`,
-                url: "https://leetcode.com/contest/",
-                start_time: d.toISOString(),
-                end_time: new Date(d.getTime() + 5400 * 1000).toISOString(),
-                duration: "5400",
-                site: "LeetCode",
-                in_24_hours: (d.getTime() - now.getTime()) < 86400000 ? "Yes" : "No",
-                status: "BEFORE"
-            });
-        }
-    }
-
-    return staticLC;
+    // Only estimate future dates when the provider has no upcoming rounds.
+    const now = Date.now();
+    const estimates = weeklySchedule("LeetCode", "Weekly Contest", "https://leetcode.com/contest/",
+        0, 2, 30, 5400, now);
+    const hasUpcoming = staticLC.some(c => Date.parse(c.start_time) > now);
+    const confirmed = new Set(staticLC.map(c => c.start_time));
+    return [...staticLC, ...estimates.filter(c =>
+        !confirmed.has(c.start_time) && (!hasUpcoming || c.status !== "BEFORE"))];
 }
 
-function generateStaticAtCoder(): Contest[] {
-    const contests: Contest[] = [];
-    const now = new Date();
+function weeklySchedule(site: string, name: string, url: string, weekday: number,
+                        hour: number, minute: number, seconds: number, now: number): Contest[] {
+    // Anchor in UTC so the result is independent of server time zone and DST.
+    const next = new Date(now);
+    next.setUTCDate(next.getUTCDate() + (weekday - next.getUTCDay() + 7) % 7);
+    next.setUTCHours(hour, minute, 0, 0);
+    if (next.getTime() <= now) next.setUTCDate(next.getUTCDate() + 7);
 
-    // Anchor: A known Saturday.
-    const nextSat = new Date(now);
-    nextSat.setDate(now.getDate() + (6 - now.getDay() + 7) % 7);
-    nextSat.setUTCHours(12, 0, 0, 0);
-
-    // Generate 4 Past + 4 Future
-    for (let i = -4; i < 4; i++) {
-        const d = new Date(nextSat);
-        d.setDate(d.getDate() + (i * 7));
-        const isFuture = d > now;
-
-        contests.push({
-            name: `AtCoder Beginner Contest ${isFuture ? '(Est.)' : '(Past)'}`,
-            url: "https://atcoder.jp/",
-            start_time: d.toISOString(),
-            end_time: new Date(d.getTime() + 6000 * 1000).toISOString(),
-            duration: "6000",
-            site: "AtCoder",
-            in_24_hours: (d.getTime() - now.getTime()) < 86400000 && isFuture ? "Yes" : "No",
-            status: isFuture ? "BEFORE" : "FINISHED"
-        });
-    }
-    return contests;
-}
-
-function generateStaticCodeChef(): Contest[] {
-    const contests: Contest[] = [];
-    const now = new Date();
-
-    const nextWed = new Date(now);
-    nextWed.setDate(now.getDate() + (3 - now.getDay() + 7) % 7);
-    nextWed.setUTCHours(14, 30, 0, 0);
-
-    // Generate 4 Past + 4 Future
-    for (let i = -4; i < 4; i++) {
-        const d = new Date(nextWed);
-        d.setDate(d.getDate() + (i * 7));
-        const isFuture = d > now;
-
-        contests.push({
-            name: `CodeChef Starters ${isFuture ? '(Est.)' : '(Past)'}`,
-            url: "https://www.codechef.com/",
-            start_time: d.toISOString(),
-            end_time: new Date(d.getTime() + 7200 * 1000).toISOString(),
-            duration: "7200",
-            site: "CodeChef",
-            in_24_hours: (d.getTime() - now.getTime()) < 86400000 && isFuture ? "Yes" : "No",
-            status: isFuture ? "BEFORE" : "FINISHED"
-        });
-    }
-    return contests;
+    return Array.from({ length: 8 }, (_, i) => {
+        const start = next.getTime() + (i - 4) * 7 * day;
+        const end = start + seconds * 1000;
+        return {
+            name: name + " (Est.)", url, site,
+            start_time: new Date(start).toISOString(),
+            end_time: new Date(end).toISOString(),
+            duration: String(seconds),
+            in_24_hours: startsWithinDay(start, now),
+            status: start > now ? "BEFORE" : end > now ? "CODING" : "FINISHED",
+        };
+    });
 }
 
 export async function getUpcomingContests() {
-    let contests: Contest[] = [];
-
-    // NOTE: Kontests.net ONLY returns UPCOMING. 
-    // Since user wants HISTORY, we MUST use our Direct/Static logic.
-    // We will SKIP the aggregator for now to ensure consistency of history.
-
-    console.warn("[Contest API] Fetching History + Upcoming using Direct APIs.");
-
     const [cf, lc] = await Promise.all([fetchCodeforces(), fetchLeetCode()]);
-    const ac = generateStaticAtCoder();
-    const cc = generateStaticCodeChef();
-
-    contests = [...cf, ...lc, ...ac, ...cc];
-
-    // Mock if completely empty (emergency)
-    if (contests.length === 0) {
-        return [
-            { name: "Codeforces Round 1000 (Div 2) [MOCK]", url: "https://codeforces.com", start_time: new Date(Date.now() + 86400000).toISOString(), end_time: new Date(Date.now() + 93600000).toISOString(), duration: "7200", site: "Codeforces", in_24_hours: "No", status: "BEFORE" },
-        ];
-    }
-
-    return contests.sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime());
+    const now = Date.now();
+    const ac = weeklySchedule("AtCoder", "AtCoder Beginner Contest", "https://atcoder.jp/", 6, 12, 0, 6000, now);
+    const cc = weeklySchedule("CodeChef", "CodeChef Starters", "https://www.codechef.com/", 3, 14, 30, 7200, now);
+    return [...cf, ...lc, ...ac, ...cc].sort((a, b) => Date.parse(a.start_time) - Date.parse(b.start_time));
 }

@@ -10,30 +10,10 @@ import { ContestCalendar } from './ContestCalendar';
 export function ContestList({ initialContests }: { initialContests: Contest[] }) {
     const [filter, setFilter] = useState<string>('All');
     const [selectedDate, setSelectedDate] = useState<Date | null>(null);
-    const [contests, setContests] = useState(initialContests);
+    const contests = initialContests;
     const [now, setNow] = useState(new Date());
 
     useEffect(() => {
-        // Hydration helper and Client Side Fetch
-        async function refreshData() {
-            try {
-                const res = await fetch('https://kontests.net/api/v1/all');
-                if (res.ok) {
-                    const data: Contest[] = await res.json();
-                    const allContests = data
-                        .filter(c => ['Codeforces', 'LeetCode', 'AtCoder', 'CodeChef'].includes(c.site))
-                        // .filter(c => new Date(c.end_time) > new Date()) // Allow History
-                        .sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime());
-
-                    if (allContests.length > 0) {
-                        setContests(allContests);
-                    }
-                }
-            } catch (e) {
-                // Silently fail
-            }
-        }
-        refreshData();
         const timer = setInterval(() => setNow(new Date()), 60000);
         return () => clearInterval(timer);
     }, []);

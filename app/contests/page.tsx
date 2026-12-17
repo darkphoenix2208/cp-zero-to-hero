@@ -3,6 +3,8 @@ import { getUpcomingContests } from '@/lib/contests';
 import { ContestList } from './ContestList';
 import { Metadata } from 'next';
 
+export const revalidate = 300;
+
 export const metadata: Metadata = {
     title: 'Contest Radar | CP-ZeroToHero',
     description: 'Track upcoming competitive programming contests from Codeforces, LeetCode, AtCoder, and CodeChef.',
@@ -27,7 +29,7 @@ export default async function ContestsPage() {
                 {/* Stats or Decor */}
                 <div className="hidden md:flex gap-8">
                     <div className="text-center">
-                        <div className="text-2xl font-bold text-white">{contests.length}</div>
+                        <div className="text-2xl font-bold text-white">{contests.filter(c => Date.parse(c.start_time) > Date.now()).length}</div>
                         <div className="text-xs text-zinc-500 uppercase tracking-widest">Upcoming</div>
                     </div>
                 </div>
